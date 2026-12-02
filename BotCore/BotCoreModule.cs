@@ -30,7 +30,8 @@ namespace BotCore
             {
                 Token = _config.Token,
                 TokenType = TokenType.Bot,
-                LoggerFactory = loggerFactory
+                LoggerFactory = loggerFactory,
+                Intents = DiscordIntents.All
             });
 
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously

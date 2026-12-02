@@ -39,6 +39,7 @@ namespace AudioPlayer
             _botCoreModule = botCoreModule;
             _botCoreModule.CommandHandler.RegisterCommands<AudioPlayerCommands>();
             _botCoreModule.DiscordClient.VoiceStateUpdated += VoiceStateUpdated;
+            _botCoreModule.DiscordClient.ComponentInteractionCreated += ComponentInteractionCreated;
 
             _config = config;
             _voiceNextExtension = _botCoreModule.DiscordClient.UseVoiceNext(new VoiceNextConfiguration { EnableIncoming = false });
@@ -81,36 +82,57 @@ namespace AudioPlayer
             }
         }
 
+        private async Task ComponentInteractionCreated(DiscordClient sender, ComponentInteractionCreateEventArgs e)
+        {
+            _logger.LogInformation("Component interaction created.");
+
+            if (e.Interaction.Data.CustomId == null || !e.Interaction.Data.CustomId.StartsWith("AudioPlayer_"))
+                return;
+
+            await e.Interaction.CreateResponseAsync(InteractionResponseType.DeferredMessageUpdate);
+
+            string[] idComponents = e.Interaction.Data.CustomId.Split('_');
+
+            if (idComponents.Length != 3)
+                return;
+
+            switch (idComponents[1])
+            {
+                case "ControlsJoinVC":
+                    string? joinVC = await TryJoinVoiceChannel(e.Guild, await e.Guild.GetMemberAsync(e.User.Id), e.Message);
+
+                    if (joinVC != null)
+                    {
+                        await e.Channel.SendMessageAsync($"{e.User.Mention}, {joinVC}");
+                        return;
+                    }
+                    break;
+            }
+        }
+
         public IEnumerable<Track> GetTracksForGuild(ulong guildId) =>
             _config.Tracks.Where(track => track.GuildIdWhitelist == null || track.GuildIdWhitelist.Contains(guildId));
 
-        public async Task<bool> TryJoinVoiceChannel(CommandContext ctx) => await TryJoinVoiceChannel(ctx.Guild, ctx.Member, ctx.Message);
+        public async Task<string?> TryJoinVoiceChannel(CommandContext ctx) => await TryJoinVoiceChannel(ctx.Guild, ctx.Member, ctx.Message);
 
-        public async Task<bool> TryJoinVoiceChannel(DiscordGuild guild, DiscordMember commandAuthor, DiscordMessage commandMessage)
+        public async Task<string?> TryJoinVoiceChannel(DiscordGuild guild, DiscordMember commandAuthor, DiscordMessage commandMessage)
         {
             VoiceNextConnection vnc = _voiceNextExtension.GetConnection(guild);
 
             DiscordChannel chn = commandAuthor?.VoiceState?.Channel;
 
             if (chn == null)
-            {
-                await commandMessage.RespondAsync("You need to be in a voice channel!");
-                return false;
-            }
+                return JoinVCErrors.NeedToBeInVC;
 
             if (guild.AfkChannel != null && guild.AfkChannel.Id == chn.Id)
-            {
-                await commandMessage.RespondAsync("You are in the AFK channel!");
-                return false;
-            }
+                return JoinVCErrors.InAFKChannel;
 
             if (vnc != null)
             {
                 if (vnc.TargetChannel.Id == chn.Id)
-                    await commandMessage.RespondAsync("I am already in that channel!");
+                    return JoinVCErrors.BotAlreadyInThatVC;
                 else
-                    await commandMessage.RespondAsync("I am already in a channel for this guild!");
-                return false;
+                    return JoinVCErrors.BotAlreadyInVCForGuild;
             }
 
             await chn.ConnectAsync();
@@ -119,7 +141,15 @@ namespace AudioPlayer
             if (!bot.VoiceState.IsServerDeafened)
                 await bot.ModifyAsync(member => member.Deafened = true);
 
-            return true;
+            return null;
+        }
+
+        public static class JoinVCErrors
+        {
+            public const string NeedToBeInVC = "You need to be in a voice channel!";
+            public const string InAFKChannel = "You are in the AFK channel!";
+            public const string BotAlreadyInThatVC = "I am already in that channel!";
+            public const string BotAlreadyInVCForGuild = "I am already in a channel for this guild!";
         }
 
         public async Task PlayTrack(CommandContext ctx, Track track)
@@ -138,12 +168,12 @@ namespace AudioPlayer
                 DiscordChannel chn = ctx.Member.VoiceState?.Channel;
                 if (chn == null)
                 {
-                    await ctx.Message.RespondAsync("You need to be in a voice channel!");
+                    await ctx.Message.RespondAsync(JoinVCErrors.NeedToBeInVC);
                     return;
                 }
                 else if (ctx.Guild.AfkChannel != null && ctx.Guild.AfkChannel.Id == chn.Id)
                 {
-                    await ctx.Message.RespondAsync("You are in the AFK channel!");
+                    await ctx.Message.RespondAsync(JoinVCErrors.InAFKChannel);
                     return;
                 }
                 else if (vnc.TargetChannel.Id != chn.Id)
@@ -153,7 +183,11 @@ namespace AudioPlayer
                 }
             }
 
-            if (isConnected || await TryJoinVoiceChannel(ctx))
+            string? joinVC = await TryJoinVoiceChannel(ctx);
+            if (joinVC != null)
+                await ctx.Message.RespondAsync(joinVC);
+
+            if (isConnected || joinVC == null)
             {
                 if (!isConnected)
                     vnc = _voiceNextExtension.GetConnection(ctx.Guild);

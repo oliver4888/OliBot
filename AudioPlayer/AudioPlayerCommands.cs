@@ -11,15 +11,36 @@ using OliBot.API.Interfaces;
 
 using DSharpPlus.Entities;
 using DSharpPlus.VoiceNext;
+using DSharpPlus;
+using System;
 
 namespace AudioPlayer
 {
     public class AudioPlayerCommands
     {
-        [Command(disableDMs: true, groupName: "Audio Player")]
-        public async Task Join(CommandContext ctx, [FromServices] AudioPlayerModule audioPlayerModule) => await audioPlayerModule.TryJoinVoiceChannel(ctx);
+        const string AudioPlayerGroupName = "Audio Player";
 
-        [Command(disableDMs: true, groupName: "Audio Player")]
+        [Command(disableDMs: true, groupName: AudioPlayerGroupName)]
+        public async Task Controls(CommandContext ctx)
+        {
+            DiscordMessageBuilder builder = new();
+            builder
+                .WithContent("Audio Player Controls")
+                .AddComponents(new DiscordButtonComponent(ButtonStyle.Primary, $"AudioPlayer_ControlsJoinVC_{Guid.NewGuid()}", "Join VC"));
+
+            await ctx.Channel.SendMessageAsync(builder);
+            await ctx.Message.DeleteAsync();
+        }
+
+        [Command(disableDMs: true, groupName: AudioPlayerGroupName)]
+        public async Task Join(CommandContext ctx, [FromServices] AudioPlayerModule audioPlayerModule)
+        {
+            string? message = await audioPlayerModule.TryJoinVoiceChannel(ctx);
+            if (message != null)
+                await ctx.Message.RespondAsync(message);
+        }
+
+        [Command(disableDMs: true, groupName: AudioPlayerGroupName)]
         public async Task Leave(CommandContext ctx)
         {
             VoiceNextConnection vnc = ctx.GetVoiceNext().GetConnection(ctx.Guild);
@@ -33,7 +54,7 @@ namespace AudioPlayer
                 vnc.Disconnect();
         }
 
-        [Command(disableDMs: true, groupName: "Audio Player")]
+        [Command(disableDMs: true, groupName: AudioPlayerGroupName)]
         public async Task Play(CommandContext ctx, [RemainingText] string trackName, [FromServices] AudioPlayerModule audioPlayerModule)
         {
             Track track = audioPlayerModule.GetTracksForGuild(ctx.Guild.Id).SingleOrDefault(track => track.Name == trackName.ToLowerInvariant());
@@ -47,7 +68,7 @@ namespace AudioPlayer
             await audioPlayerModule.PlayTrack(ctx, track);
         }
 
-        [Command(disableDMs: true, groupName: "Audio Player")]
+        [Command(disableDMs: true, groupName: AudioPlayerGroupName)]
         public async Task Tracks(CommandContext ctx, int page = 1, [FromServices] AudioPlayerModule module = null, [FromServices] IBotCoreModule botCore = null)
         {
             if (page <= 0)
@@ -82,7 +103,7 @@ namespace AudioPlayer
             foreach (Track track in tracks)
                 builder.AddField(track.Name, track.Description ?? "No description provided.");
 
-            await ctx.Message.RespondAsync(embed: builder);
+            await ctx.Channel.SendMessageAsync(embed: builder);
             await ctx.Message.DeleteAsync();
         }
     }
